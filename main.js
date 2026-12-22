@@ -1,4 +1,4 @@
-const version = '1.17';
+const version = '1.18';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1717,6 +1717,24 @@ function calculateBatteryRuntime(electricity, production, consumption) {
   return deficit <= 0 ? Infinity : stored / deficit;
 }
 
+// B-007: non-electric building input demand per second, without mutating state.
+function calculateResourceConsumptionRates(state, modifier = 1) {
+  const rates = {};
+  const factor = Number.isFinite(modifier) ? Math.max(0, modifier) : 1;
+  for (const building of Object.values(state.buildings || {})) {
+    if (building.id === 'generator' ||
+        (building.consumes?.electricity && state.electricityConsumersDisabled)) continue;
+    const count = Math.max(0, Number(building.amount) || 0);
+    for (const [id, value] of Object.entries(building.consumes || {})) {
+      if (id === 'electricity' || !state.resources?.[id]) continue;
+      const rate = Number(value);
+      if (!Number.isFinite(rate) || rate <= 0) continue;
+      rates[id] = (rates[id] || 0) + rate * count * factor;
+    }
+  }
+  return rates;
+}
+
 function calculateElectricityConsumption(state) {
   let demand = 0;
   for (const building of Object.values(state.buildings || {})) {
@@ -2005,17 +2023,15 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     gameState.resources[resourceId].perSecond += rate;
   }
 
-  Object.values(gameState.buildings).forEach(building => {
-    Object.entries(building.consumes || {}).forEach(([resourceId, amount]) => {
-      if (resourceId === 'electricity') return;
-      if (building.id === 'generator') return;
-      if (building.consumes?.electricity && gameState.electricityConsumersDisabled) return;
-      const modifiedAmount = amount * consumptionModifier;
-      const consumption = modifiedAmount * building.amount * timeDiff;
-      netChanges[resourceId] -= consumption;
-      gameState.resources[resourceId].perSecond -= modifiedAmount * building.amount;
-    });
-  });
+  const inputConsumptionRates = calculateResourceConsumptionRates(gameState, consumptionModifier);
+  for (const [resourceId, rate] of Object.entries(inputConsumptionRates)) {
+    // Never debit more than available, including production and other changes this tick.
+    const available = Math.max(0, (Number(gameState.resources[resourceId].amount) || 0)
+      + (Number(netChanges[resourceId]) || 0));
+    const consumed = Math.min(rate * timeDiff, available);
+    netChanges[resourceId] -= consumed;
+    gameState.resources[resourceId].perSecond -= timeDiff > 0 ? consumed / timeDiff : 0;
+  }
 
   if (gameState.hasUnlockedCivilization) {
     const schools = gameState.buildings.school.amount;
