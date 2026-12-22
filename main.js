@@ -1,4 +1,4 @@
-const version = '1.19';
+const version = '1.20';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -2829,7 +2829,7 @@ function improveMultiple(improvementId, amount) {
   saveGame();
 }
 
-function build(buildingId) {
+function buildSingleCore(buildingId) {
   const building = gameState.buildings[buildingId];
   for (const [resourceId, cost] of Object.entries(building.cost)) {
     if (gameState.resources[resourceId].amount < cost) {
@@ -3213,36 +3213,28 @@ function createBuildingCard(building) {
   `;
 }
 
-window.buildMultiple = function(buildingId, count) {
-  const building = gameState.buildings[buildingId];
-  if (!building) return;
-
-  const totalCost = {};
-  Object.entries(building.cost).forEach(([resourceId, cost]) => {
-    totalCost[resourceId] = cost * count;
-  });
-
-  const canAfford = Object.entries(totalCost).every(
-    ([resourceId, cost]) => gameState.resources[resourceId].amount >= cost
-  );
-
-  let isBuildable = true;
-  if (building.id === 'expeditionHQ') {
-    isBuildable = building.amount + count <= 1;
-  } else if (building.maxAmount) {
-    isBuildable = building.amount + count <= building.maxAmount;
+// Both entry points use the same purchase validation and per-building side effects.
+function purchaseBuildings(buildingId, count) {
+  if (!Number.isSafeInteger(count) || count <= 0) return false;
+  const building = gameState.buildings?.[buildingId];
+  if (!building || !building.cost) return false;
+  const limit = building.id === 'expeditionHQ' ? 1 : building.maxAmount;
+  if (limit && building.amount + count > limit) return false;
+  for (const [resourceId, unitCost] of Object.entries(building.cost)) {
+    const resource = gameState.resources?.[resourceId];
+    if (!resource || !Number.isFinite(unitCost) || unitCost < 0 ||
+        !Number.isFinite(resource.amount) || resource.amount < unitCost * count) return false;
   }
-
-  if (!canAfford || !isBuildable) return;
-
-  Object.entries(totalCost).forEach(([resourceId, cost]) => {
-    gameState.resources[resourceId].amount -= cost;
-  });
-
-  building.amount += count;
-
+  // All-or-nothing affordability check above. Execute the existing single-build
+  // side effects for every threshold crossed (unlocks, capacity and achievements).
+  for (let i = 0; i < count; i++) buildSingleCore(buildingId);
   saveGame();
   updateUI();
+  return true;
+}
+function build(buildingId) { return purchaseBuildings(buildingId, 1); }
+window.buildMultiple = function(buildingId, count) {
+  return purchaseBuildings(buildingId, count);
 };
 
 window.researchMultiple = function(researchId, count) {
