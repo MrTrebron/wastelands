@@ -1,4 +1,4 @@
-const version = '1.12';
+const version = '1.13';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1646,6 +1646,42 @@ function createEventCard(event) {
 }
 
 // Game logic
+// B-002: Pure resource production rates (units per second).
+// Electricity and special currencies remain in their dedicated systems until B-003/B-004.
+function calculateProductionRates(state) {
+  const rates = {};
+  const modifiers = {};
+  for (const buff of state.buffsDebuffs || []) {
+    const values = typeof buff.apply === 'function' ? buff.apply() : {};
+    for (const [key, multiplier] of Object.entries(values || {})) {
+      if (key.endsWith('ProductionModifier') && Number.isFinite(multiplier)) {
+        modifiers[key] = (modifiers[key] ?? 1) * multiplier;
+      }
+    }
+  }
+  for (const building of Object.values(state.buildings || {})) {
+    const count = building.amount || 0;
+    if (!count || (building.consumes?.electricity && state.electricityConsumersDisabled)) continue;
+    for (const [resourceId, baseRate] of Object.entries(building.provides || {})) {
+      if (['electricity', 'researchPoints', 'adminPoints'].includes(resourceId)) continue;
+      if (!state.resources?.[resourceId]) continue;
+      let rate = baseRate * count;
+      for (const effect of state.researchEffects || []) {
+        if (effect.type === 'increaseProduction' && effect.buildingId === building.id && effect.resourceId === resourceId) {
+          rate *= effect.multiplier;
+        }
+      }
+      rate *= modifiers[`${resourceId}ProductionModifier`] ?? 1;
+      const event = state.activeEvent?.effect;
+      if (event?.type === 'productionModifier' && event.resourceId === resourceId) {
+        rate *= event.modifier;
+      }
+      rates[resourceId] = (rates[resourceId] || 0) + rate;
+    }
+  }
+  return rates;
+}
+
 function tick() {
   const now = Date.now();
   
@@ -1765,42 +1801,13 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     }
   }
 
+  const productionRates = calculateProductionRates(gameState);
+  for (const [resourceId, rate] of Object.entries(productionRates)) {
+    netChanges[resourceId] += rate * timeDiff;
+    gameState.resources[resourceId].perSecond += rate;
+  }
+
   Object.values(gameState.buildings).forEach(building => {
-    Object.entries(building.provides || {}).forEach(([resourceId, amount]) => {
-      if (resourceId === 'electricity' || resourceId === 'researchPoints' || resourceId === 'adminPoints') return;
-
-      if ((building.consumes && building.consumes.electricity) && gameState.electricityConsumersDisabled) {
-        return;
-      }
-
-      let modifiedAmount = amount;
-
-      const productionEffects = gameState.researchEffects.filter(
-        effect => effect.type === 'increaseProduction' && effect.buildingId === building.id && effect.resourceId === resourceId
-      );
-      productionEffects.forEach(effect => {
-        modifiedAmount *= effect.multiplier;
-      });
-
-      if (resourceId === 'food') {
-        modifiedAmount *= foodProductionModifier;
-      } else if (resourceId === 'water') {
-        modifiedAmount *= waterProductionModifier;
-      } else if (resourceId === 'wood') {
-        modifiedAmount *= woodProductionModifier;
-      } else if (resourceId === 'scrap') {
-        modifiedAmount *= scrapProductionModifier;
-      } else if (resourceId === 'electronics') {
-        modifiedAmount *= electronicsProductionModifier;
-      } else if (resourceId === 'meds') {
-        modifiedAmount *= medsProductionModifier;
-      }
-
-      const generation = modifiedAmount * building.amount * timeDiff;
-      netChanges[resourceId] += generation;
-      gameState.resources[resourceId].perSecond += modifiedAmount * building.amount;
-    });
-
     Object.entries(building.consumes || {}).forEach(([resourceId, amount]) => {
       if (resourceId === 'electricity') return;
       if (building.id === 'generator') return;
