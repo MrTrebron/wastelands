@@ -1,4 +1,4 @@
-const version = 1.8;
+const version = 1.9;
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -4580,16 +4580,76 @@ function exportSave() {
   alert('Save data copied to clipboard!');
 }
 
+// Validate before changing gameState or overwriting the browser save.
+function validateImportedGameState(state) {
+  const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const nonNegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  const count = value => Number.isSafeInteger(value) && value >= 0;
+  const validTime = value => nonNegative(value);
+  if (!isRecord(state)) throw new Error('Invalid game state');
+  for (const section of ['resources', 'buildings', 'improvements', 'researches']) {
+    if (!isRecord(state[section])) throw new Error(`Invalid ${section}`);
+  }
+  for (const [id, template] of Object.entries(initialGameState.resources)) {
+    const resource = state.resources[id];
+    if (!isRecord(resource) || !nonNegative(resource.amount) ||
+        (template.max !== undefined && !nonNegative(resource.max))) {
+      throw new Error(`Invalid resource: ${id}`);
+    }
+  }
+  for (const section of ['buildings', 'improvements', 'researches']) {
+    for (const id of Object.keys(initialGameState[section])) {
+      const entry = state[section][id];
+      if (!isRecord(entry) || !count(entry.amount)) {
+        throw new Error(`Invalid ${section}: ${id}`);
+      }
+      const maxAllowed = initialGameState[section][id].maxAmount;
+      if (maxAllowed !== undefined && entry.amount > maxAllowed) {
+        throw new Error(`Too many ${section}: ${id}`);
+      }
+    }
+  }
+  if (state.buildings.expeditionHQ.amount > 1) throw new Error('Invalid expedition HQ count');
+  for (const id of ['electricity', 'maxElectricity', 'researchPoints', 'maxResearchPoints',
+                    'adminPoints', 'maxAdminPoints', 'weapons', 'maxWeapons',
+                    'soldiers', 'maxSoldiers']) {
+    if (state[id] !== undefined && !nonNegative(state[id])) throw new Error(`Invalid ${id}`);
+  }
+  if (state.activeEvent != null) {
+    const event = state.activeEvent;
+    if (!isRecord(event) || typeof event.id !== 'string' || !Object.hasOwn(TIMED_EVENTS, event.id) ||
+        !validTime(event.startTime) || !nonNegative(event.duration) || event.duration <= 0) {
+      throw new Error('Invalid active event');
+    }
+  }
+  if (state.activeExpedition != null) {
+    const expedition = state.activeExpedition;
+    if (!isRecord(expedition) || typeof expedition.id !== 'string' ||
+        !Object.hasOwn(EXPEDITIONS, expedition.id) || !validTime(expedition.startTime) ||
+        !nonNegative(expedition.duration) || expedition.duration <= 0 ||
+        !count(expedition.soldiersSent) || !nonNegative(expedition.percentage) ||
+        expedition.percentage > 100) {
+      throw new Error('Invalid active expedition');
+    }
+  }
+  if (state.lastSaved !== undefined && !validTime(state.lastSaved)) throw new Error('Invalid lastSaved');
+  if (state.lastTick !== undefined && !validTime(state.lastTick)) throw new Error('Invalid lastTick');
+  return state;
+}
+
 function importSave() {
   const importInput = document.getElementById('importInput');
+  const previousState = gameState;
   try {
     const decoded = JSON.parse(importInput.value);
-    gameState = deserializeSaveData(decoded);
+    const importedState = validateImportedGameState(deserializeSaveData(decoded));
+    gameState = importedState;
     restoreSavedEffects();
     saveGame();
     updateUI();
     importInput.value = '';
   } catch (e) {
+    gameState = previousState;
     alert('Invalid save data');
   }
 }
