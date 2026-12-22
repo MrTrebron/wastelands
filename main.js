@@ -1,4 +1,4 @@
-const version = '1.18';
+const version = '1.19';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -2135,6 +2135,7 @@ else {
     const change = Number(netChanges[resourceId]) || 0;
     const maxAmount = Number(resource.max ?? Infinity) || Infinity;
     resource.amount = Math.min(maxAmount, Math.max(0, currentAmount + change));
+    resource.perSecond = timeDiff > 0 ? (resource.amount - currentAmount) / timeDiff : 0;
   });
 
   gameState.lastTick = now;
@@ -2395,7 +2396,9 @@ function createResourceBudgetItem(resourceId, resource) {
     consumerItems.push(`<li>Base Consumption: (-${modifiedBaseConsumption.toFixed(2)}/s)</li>`);
   }
 
-  const netRate = totalProduction - totalConsumption;
+  // Use the rate actually applied by tick(), including outages, events and caps.
+  const netRate = Number.isFinite(resource.perSecond) ? resource.perSecond : 0;
+  // Detailed producer/consumer rows are informational; net is authoritative.
   const netClass = netRate > 0 ? 'net-positive' : netRate < 0 ? 'net-negative' : 'net-neutral';
 
   return `
