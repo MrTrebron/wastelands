@@ -1,4 +1,4 @@
-const version = '1.13';
+const version = '1.14';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1663,8 +1663,8 @@ function calculateProductionRates(state) {
     const count = building.amount || 0;
     if (!count || (building.consumes?.electricity && state.electricityConsumersDisabled)) continue;
     for (const [resourceId, baseRate] of Object.entries(building.provides || {})) {
-      if (['electricity', 'researchPoints', 'adminPoints'].includes(resourceId)) continue;
-      if (!state.resources?.[resourceId]) continue;
+      if (['electricity', 'researchPoints'].includes(resourceId)) continue;
+      if (!state.resources?.[resourceId] && !['adminPoints', 'soldiers'].includes(resourceId)) continue;
       let rate = baseRate * count;
       for (const effect of state.researchEffects || []) {
         if (effect.type === 'increaseProduction' && effect.buildingId === building.id && effect.resourceId === resourceId) {
@@ -1803,6 +1803,17 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
 
   const productionRates = calculateProductionRates(gameState);
   for (const [resourceId, rate] of Object.entries(productionRates)) {
+    if (resourceId === 'adminPoints' || resourceId === 'soldiers') {
+      const target = gameState.resources?.[resourceId];
+      if (target) {
+        target.amount = Math.min(target.max ?? Infinity, (target.amount || 0) + rate * timeDiff);
+        target.perSecond = (target.perSecond || 0) + rate;
+      } else if (gameState[resourceId] && typeof gameState[resourceId] === 'object') {
+        const target = gameState[resourceId];
+        target.amount = Math.min(target.max ?? Infinity, (target.amount || 0) + rate * timeDiff);
+      }
+      continue;
+    }
     netChanges[resourceId] += rate * timeDiff;
     gameState.resources[resourceId].perSecond += rate;
   }
