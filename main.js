@@ -1,4 +1,5 @@
-const version = 1.6;
+const version = 1.7;
+const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
 const TICK_RATE = 1000; // 1 second
@@ -4238,15 +4239,35 @@ function checkAchievements() {
 }
 
 // Save/Load functionality
+// Save version 1 was the unwrapped gameState object.
+function deserializeSaveData(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('Invalid save data');
+  }
+  if (Object.hasOwn(data, 'version')) {
+    if (!Number.isInteger(data.version) || data.version < 1 || data.version > SAVE_VERSION) {
+      throw new Error('Unsupported save version');
+    }
+    if (!data.gameState || typeof data.gameState !== 'object' || Array.isArray(data.gameState)) {
+      throw new Error('Invalid game state');
+    }
+    return data.gameState;
+  }
+  // Legacy saves are raw gameState objects without a version field.
+  return data;
+}
+function createSaveData() {
+  return { version: SAVE_VERSION, gameState };
+}
 function saveGame() {
-  localStorage.setItem(SAVE_KEY, JSON.stringify(gameState));
   gameState.lastSaved = Date.now();
+  localStorage.setItem(SAVE_KEY, JSON.stringify(createSaveData()));
 }
 
 function loadGame() {
   const savedGame = localStorage.getItem(SAVE_KEY);
   if (savedGame) {
-    gameState = JSON.parse(savedGame);
+    gameState = deserializeSaveData(JSON.parse(savedGame));
 
     // Targeted cleanup of only undefined resources in gameState.resources
     const validResourceIds = Object.keys(initialGameState.resources);
@@ -4528,7 +4549,7 @@ if (!gameState.lastAchievementCheck) {
 setInterval(syncGameState, 5000); // Check every 5 seconds (adjust as needed)
 
 function exportSave() {
-  const saveData = (JSON.stringify(gameState));
+  const saveData = JSON.stringify(createSaveData());
   navigator.clipboard.writeText(saveData);
   alert('Save data copied to clipboard!');
 }
@@ -4536,8 +4557,8 @@ function exportSave() {
 function importSave() {
   const importInput = document.getElementById('importInput');
   try {
-    const decoded = JSON.parse((importInput.value));
-    gameState = decoded;
+    const decoded = JSON.parse(importInput.value);
+    gameState = deserializeSaveData(decoded);
     saveGame();
     updateUI();
     importInput.value = '';
