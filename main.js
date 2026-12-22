@@ -1,4 +1,4 @@
-const version = 1.7;
+const version = 1.8;
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -4238,6 +4238,34 @@ function checkAchievements() {
   }
 }
 
+// Rebuild executable definitions omitted by JSON serialization.
+function restoreSavedEffects() {
+  if (gameState.activeEvent) {
+    const definition = TIMED_EVENTS[gameState.activeEvent.id];
+    if (definition) {
+      // Keep the original timing and event progress, restore canonical behavior.
+      gameState.activeEvent.effect = definition.effect;
+    } else {
+      // Unknown events cannot be executed safely.
+      gameState.activeEvent = null;
+    }
+  }
+  // Recompute weather effects without notifications, logging or changing the weather.
+  const weather = gameState.weather || {};
+  const effects = [];
+  if (Number.isFinite(weather.temperature)) {
+    WEATHER_EFFECTS.temperature.forEach(entry => {
+      if (entry.condition(weather.temperature)) effects.push(entry.buffDebuff);
+    });
+  }
+  if (typeof weather.condition === 'string') {
+    WEATHER_EFFECTS.condition.forEach(entry => {
+      if (entry.condition(weather.condition)) effects.push(entry.buffDebuff);
+    });
+  }
+  gameState.buffsDebuffs = effects;
+}
+
 // Save/Load functionality
 // Save version 1 was the unwrapped gameState object.
 function deserializeSaveData(data) {
@@ -4500,9 +4528,6 @@ Object.keys(gameState.buildings).forEach(buildingId => {
     ) {
       gameState.hasUnlockedDefensePower = true;
     }
-    if (gameState.activeEvent && gameState.activeEvent.id === 'communityAttack' && !gameState.activeEvent.effect.resolve) {
-      gameState.activeEvent.effect.resolve = TIMED_EVENTS['communityAttack'].effect.resolve;
-    }
     // Recalculate Defense Power based on all defense improvements
     if (gameState.hasUnlockedDefensePower) {
       const baseDefense = ((gameState.soldiers * 2) - gameState.weapons) / 10;
@@ -4520,6 +4545,7 @@ Object.keys(gameState.buildings).forEach(buildingId => {
   }
   
   if (!gameState.weather) gameState.weather = { temperature: null, condition: null, windSpeed: null, cloudCover: null };
+  restoreSavedEffects();
   syncGameState();
   if (gameState.musicEnabled) {
     bgMusic.play();
@@ -4559,6 +4585,7 @@ function importSave() {
   try {
     const decoded = JSON.parse(importInput.value);
     gameState = deserializeSaveData(decoded);
+    restoreSavedEffects();
     saveGame();
     updateUI();
     importInput.value = '';
