@@ -1,4 +1,4 @@
-const version = 1.5;
+const version = 1.6;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
 const TICK_RATE = 1000; // 1 second
@@ -4836,7 +4836,7 @@ document.getElementById('closeAchievementsPopup').addEventListener('click', () =
 });
 
 document.getElementById('cheatButton').addEventListener('click', () => {
-  const normalResources = ['food', 'water', 'scrap', 'wood', 'electronics', 'medicalSupplies'];
+  const normalResources = ['food', 'water', 'scrap', 'wood', 'electronics', 'meds'];
   normalResources.forEach(resourceId => {
     if (gameState.resources[resourceId]) {
       gameState.resources[resourceId].amount = gameState.resources[resourceId].max;
