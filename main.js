@@ -1,4 +1,4 @@
-const version = 1.4;
+const version = 1.5;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
 const TICK_RATE = 1000; // 1 second
@@ -1627,9 +1627,6 @@ function hideNotification(type = 'normal') {
   gameState.lastTick = Date.now();
   saveGame();
 }
-
-// Set up dismiss button
-document.getElementById('notificationDismiss').addEventListener('click', hideNotification);
 
 
 function createEventCard(event) {
