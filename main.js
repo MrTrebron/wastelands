@@ -1,4 +1,4 @@
-const version = '1.16';
+const version = '1.17';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1708,6 +1708,15 @@ function calculateElectricityProduction(state, daytime) {
 }
 
 // B-005: Gross electricity demand per second, independent of elapsed time.
+// Battery lifetime in seconds. Electricity is stored in the same units as power per second.
+function calculateBatteryRuntime(electricity, production, consumption) {
+  const stored = Number.isFinite(electricity) ? Math.max(0, electricity) : 0;
+  const generated = Number.isFinite(production) ? Math.max(0, production) : 0;
+  const used = Number.isFinite(consumption) ? Math.max(0, consumption) : 0;
+  const deficit = used - generated;
+  return deficit <= 0 ? Infinity : stored / deficit;
+}
+
 function calculateElectricityConsumption(state) {
   let demand = 0;
   for (const building of Object.values(state.buildings || {})) {
@@ -2507,16 +2516,11 @@ function createElectricityBudgetItem() {
   const totalWindProduction = windProduction + windProductionBreezy;
   const volatilePower = solarProduction + totalWindProduction;
   
-  if (gameState.electricity / (totalConsumption - waterPowerProduction) >= 0){
-    var batteryLife = gameState.electricity / (totalConsumption - waterPowerProduction);
-    var batteryLifeClass = 'net-positive';
-  }
-  else {
-    var batteryLife = 0;
-    var batteryLifeClass = 'net-neutral';
-  }
-
-  const batteryLifeInMinutes = (batteryLife / 60 * TICK_RATE / 1000);
+  const batteryLife = calculateBatteryRuntime(gameState.electricity, totalProduction, totalConsumption);
+  const batteryLifeClass = Number.isFinite(batteryLife) ? 'net-negative' : 'net-positive';
+  const batteryLifeText = Number.isFinite(batteryLife)
+    ? `${batteryLife.toFixed(0)} seconds | ${(batteryLife / 60).toFixed(1)} minutes`
+    : 'Unlimited (no net discharge)';
 
   return `
     <div class="resource-budget-item">
@@ -2530,7 +2534,7 @@ function createElectricityBudgetItem() {
       <p>Consumption: <span class="${netClass}">${totalConsumption.toFixed(2)}/s</span></p>
       <p>Volatile production: <span class="${netClass}">${volatilePower.toFixed(2)}/s</span></p>
       <p>Needed back up: <span class="${neededPowereBackupClass}">${Math.abs(neededPowereBackup).toFixed(2)}/s</span></p>
-      <p>Batteries will last: <span class="${batteryLifeClass}">${Math.abs(batteryLife).toFixed(0)} ticks | ${batteryLifeInMinutes.toFixed(1)} minutes</span></p>
+      <p>Batteries will last: <span class="${batteryLifeClass}">${batteryLifeText}</span></p>
         
       ${producers.length > 0 ? '<p>Produced:</p><ul>' + producers.join('') + '</ul>' : ''}
       ${consumers.length > 0 ? '<p>Consumed:</p><ul>' + consumers.join('') + '</ul>' : ''}
