@@ -1,4 +1,4 @@
-const version = '1.20';
+const version = '1.21';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -2829,6 +2829,10 @@ function improveMultiple(improvementId, amount) {
   saveGame();
 }
 
+function hasReachedBuildingThreshold(state, buildingId, minimum) {
+  return (Number(state.buildings?.[buildingId]?.amount) || 0) >= minimum;
+}
+
 function buildSingleCore(buildingId) {
   const building = gameState.buildings[buildingId];
   for (const [resourceId, cost] of Object.entries(building.cost)) {
@@ -2846,7 +2850,7 @@ function buildSingleCore(buildingId) {
   building.amount += 1;
 
   if (buildingId === 'trailer') {
-    if (building.amount === 15 && !gameState.hasUnlockedElectricity) {
+    if (hasReachedBuildingThreshold(gameState, 'trailer', 15) && !gameState.hasUnlockedElectricity) {
       gameState.hasUnlockedElectricity = true;
       showNotification(
         "You now have 15 trailers, your community is growing. You need electricity to power fridges, lights and more. " +
@@ -2866,7 +2870,7 @@ function buildSingleCore(buildingId) {
       gameState.nextEventCheck = Date.now();
       saveGame();
     }
-    if (building.amount === 55 && !gameState.hasUnlockedCivilization) {
+    if (hasReachedBuildingThreshold(gameState, 'trailer', 55) && !gameState.hasUnlockedCivilization) {
       gameState.hasUnlockedCivilization = true;
       showNotification(
         "55 trailers, good grief! You're no longer just a community, your community is becoming a little town. " +
@@ -2878,7 +2882,7 @@ function buildSingleCore(buildingId) {
     }
   }
 
-  if (buildingId === 'generator' && building.amount === 25 && !gameState.hasUnlockedBatteries) {
+  if (buildingId === 'generator' && hasReachedBuildingThreshold(gameState, 'generator', 25) && !gameState.hasUnlockedBatteries) {
     gameState.hasUnlockedBatteries = true;
     showNotification(
       "You now have 25 Makeshift Generators! Your engineers have developed an upgrade for your batteries, " +
@@ -2889,7 +2893,7 @@ function buildSingleCore(buildingId) {
   }
 
   if (
-    (buildingId === 'apartmentComplex' || buildingId === 'waterSupplySystem') &&
+    (buildingId === 'apartmentComplex' || buildingId === 'townhall') &&
     gameState.buildings.apartmentComplex.amount >= 15 &&
     gameState.buildings.townhall.amount >= 15 &&
     !gameState.hasUnlockedMilitary
@@ -2921,8 +2925,8 @@ function buildSingleCore(buildingId) {
 
   if (
     (buildingId === 'armory' || buildingId === 'barracks') &&
-    gameState.buildings.armory.amount >= 5 &&
-    gameState.buildings.barracks.amount >= 5 &&
+    hasReachedBuildingThreshold(gameState, 'armory', 5) &&
+    hasReachedBuildingThreshold(gameState, 'barracks', 5) &&
     !gameState.hasUnlockedExpeditions
   ) {
     gameState.hasUnlockedExpeditions = true;
