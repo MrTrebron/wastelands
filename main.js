@@ -1,4 +1,4 @@
-const version = 1.2;
+const version = 1.4;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
 const TICK_RATE = 1000; // 1 second
@@ -4901,8 +4901,5 @@ setInterval(tick, TICK_RATE);
 // Auto-save every minute
 setInterval(saveGame, 1000);
 
-// refresh weather and location once every 5 minutes
-setInterval(fetchApi, 300000);
-
 // refresh page every 15 minutes
-setInterval(location.reload, 900000);
+setInterval(() => location.reload(), 900000);
