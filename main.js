@@ -1,4 +1,4 @@
-const version = '1.14';
+const version = '1.15';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1682,6 +1682,31 @@ function calculateProductionRates(state) {
   return rates;
 }
 
+// B-004: Central electricity generation rates in electricity units per second.
+// Generator output is reported separately because fuel/activation is handled in tick().
+function calculateElectricityProduction(state, daytime) {
+  const buildings = state.buildings || {};
+  const count = id => Math.max(0, Number(buildings[id]?.amount) || 0);
+  const base = id => Number(buildings[id]?.provides?.electricity) || 0;
+  const wind = Number(state.weather?.windSpeed) || 0;
+  const cloud = Number(state.weather?.cloudCover) || 0;
+  const solarEfficiency = cloud <= 0 ? 1 : cloud <= 25 ? 0.9 : cloud <= 50 ? 0.75 : cloud <= 84 ? 0.5 : 0.08;
+  const rates = {
+    solarpanel: daytime ? count('solarpanel') * base('solarpanel') * solarEfficiency : 0,
+    windmill: wind > 3 ? count('windmill') * base('windmill') : 0,
+    lightWindmill: wind > 1.5 && wind <= 6 ? count('lightWindmill') * base('lightWindmill') : 0,
+    powerFromTheRiver: count('powerFromTheRiver') * base('powerFromTheRiver'),
+    generator: count('generator') * base('generator')
+  };
+  for (const effect of state.researchEffects || []) {
+    if (effect.type === 'increaseProduction' && effect.resourceId === 'electricity' && Object.hasOwn(rates, effect.buildingId) && Number.isFinite(effect.multiplier)) {
+      rates[effect.buildingId] *= effect.multiplier;
+    }
+  }
+  const renewable = rates.solarpanel + rates.windmill + rates.lightWindmill + rates.powerFromTheRiver;
+  return { ...rates, renewable, totalPotential: renewable + rates.generator };
+}
+
 function tick() {
   const now = Date.now();
   
@@ -1859,62 +1884,12 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
       totalElectricityConsumed += trailerConsumption;
     }
 
-    let renewableProductionPerSecond = 0;
-
-    if (solarPanels > 0 && isDaytime()) {
-      const cloudCover = gameState.weather.cloudCover || 0;
-      let efficiency;
-      if (cloudCover === 0) {
-        efficiency = 1.0;
-      } else if (cloudCover <= 25) {
-        efficiency = 0.9;
-      } else if (cloudCover <= 50) {
-        efficiency = 0.75;
-      } else if (cloudCover <= 84) {
-        efficiency = 0.5;
-      } else {
-        efficiency = 0.08;
-      }
-      const baseProduction = solarPanels * 0.35;
-      const adjustedProduction = baseProduction * efficiency;
-      renewableProductionPerSecond += adjustedProduction;
-      //console.log("Solar Production per second: " + renewableProductionPerSecond);
-      electricityGenerated += adjustedProduction * timeDiff;
-    }
-
-    const windSpeed = gameState.weather.windSpeed || 0;
-    const isWindy = windSpeed > 3;
-    const isBreezy = windSpeed > 1.5 && windSpeed <= 6;
-    if (isWindy) {
-      const windProduction = (windmills * 0.25);
-      renewableProductionPerSecond += windProduction;
-      //console.log("Wind Production per second: " + renewableProductionPerSecond);
-      electricityGenerated += windProduction * timeDiff;
-    }
-    
-        if (isBreezy) {
-      const breezyWindProduction = (lightWindmills * 0.1);
-      renewableProductionPerSecond += breezyWindProduction;
-      //console.log("Breezy Wind Production per second: " + renewableProductionPerSecond);
-      electricityGenerated += breezyWindProduction * timeDiff;
-    }
-
-    if (waterPower > 0) {
-      const waterPowerProduction = waterPower * 3.25;
-      renewableProductionPerSecond += waterPowerProduction;
-      //console.log("Water Power Production per second: " + renewableProductionPerSecond);
-      electricityGenerated += waterPowerProduction * timeDiff;
-    }
+    const electricityRates = calculateElectricityProduction(gameState, isDaytime());
+    let renewableProductionPerSecond = electricityRates.renewable;
+    electricityGenerated += renewableProductionPerSecond * timeDiff;
 
     if (generators > 0) {
-      let generatorProductionRate = gameState.buildings.generator.provides.electricity || 0;
-
-      const productionEffects = gameState.researchEffects.filter(
-        effect => effect.type === 'increaseProduction' && effect.buildingId === 'generator' && effect.resourceId === 'electricity'
-      );
-      productionEffects.forEach(effect => {
-        generatorProductionRate *= effect.multiplier;
-      });
+      const generatorProductionRate = generators > 0 ? electricityRates.generator / generators : 0;
 
       const woodConsumptionRate = generators * 0.5 * consumptionModifier;
       const currentWood = gameState.resources.wood.amount;
