@@ -1,4 +1,4 @@
-const version = 1.1
+const version = 1.2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
 const TICK_RATE = 1000; // 1 second
@@ -4210,7 +4210,7 @@ function checkAchievements() {
           const building = gameState.buildings[achievement.reward.buildingId];
           if (building) {
             building.amount += achievement.reward.amount;
-            updateMaxResources(); // Update resource caps (e.g., electricity from windmills)
+            // Building rewards affect production through building.amount; no capacity update required.
           }
         }
       }
