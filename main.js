@@ -1,4 +1,4 @@
-const version = 1.10;
+const version = '1.11';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1659,6 +1659,7 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
 }
   
   if (gameState.isNotificationVisible) {
+    gameState.lastTick = now;
     updateUI();
     return;
   }
@@ -4287,6 +4288,18 @@ function deserializeSaveData(data) {
 function createSaveData() {
   return { version: SAVE_VERSION, gameState };
 }
+function normalizeSavedClock(state, now = Date.now()) {
+  // Loading never simulates production for time spent outside the game.
+  if (!Number.isFinite(state.lastSaved) || state.lastSaved < 0 || state.lastSaved > now) {
+    state.lastSaved = now;
+  }
+  state.lastTick = now;
+  if (state.isNotificationVisible) {
+    state.lastTick = now;
+  }
+  return state;
+}
+
 function saveGame() {
   gameState.lastSaved = Date.now();
   localStorage.setItem(SAVE_KEY, JSON.stringify(createSaveData()));
@@ -4295,7 +4308,7 @@ function saveGame() {
 function loadGame() {
   const savedGame = localStorage.getItem(SAVE_KEY);
   if (savedGame) {
-    gameState = deserializeSaveData(JSON.parse(savedGame));
+    gameState = normalizeSavedClock(deserializeSaveData(JSON.parse(savedGame)));
 
     // Targeted cleanup of only undefined resources in gameState.resources
     const validResourceIds = Object.keys(initialGameState.resources);
@@ -4599,7 +4612,7 @@ function importSave() {
   try {
     const decoded = JSON.parse(importInput.value);
     const importedState = validateImportedGameState(deserializeSaveData(decoded));
-    gameState = importedState;
+    gameState = normalizeSavedClock(importedState);
     restoreSavedEffects();
     recalculateStorageCapacities();
     saveGame();
