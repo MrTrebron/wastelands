@@ -1,4 +1,4 @@
-const version = 1.9;
+const version = 1.10;
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -4321,51 +4321,7 @@ Object.keys(gameState.buildings).forEach(buildingId => {
       gameState.buildings = { ...initialGameState.buildings };
     }
 
-    Object.entries(gameState.resources).forEach(([resourceId, resource]) => {
-      if (resourceId !== 'electricity' && resourceId !== 'researchPoints' && resourceId !== 'adminPoints' && resourceId !== 'weapons' && resourceId !== 'soldiers' && resourceId !== 'defensePower') {
-        resource.max = initialGameState.resources[resourceId].max;
-        Object.values(gameState.improvements).forEach(improv => {
-          if (improv.raises === resourceId) {
-            resource.max += improv.amount * improv.raisesBy;
-          } else if (improv.raisesMultiple && improv.raisesMultiple[resourceId]) {
-            resource.max += improv.amount * improv.raisesMultiple[resourceId];
-          }
-        });
-      }
-    });
-
-    gameState.maxElectricity = initialGameState.maxElectricity;
-    if (gameState.improvements.upgradeBatteries) {
-      gameState.maxElectricity += gameState.improvements.upgradeBatteries.amount * gameState.improvements.upgradeBatteries.raisesBy;
-    }
-
-    gameState.maxResearchPoints = initialGameState.maxResearchPoints;
-    if (gameState.improvements.library) {
-      gameState.maxResearchPoints += gameState.improvements.library.amount * gameState.improvements.library.raisesBy;
-    }
-
-    gameState.maxAdminPoints = initialGameState.maxAdminPoints;
-    if (gameState.improvements.filingCabinet) {
-      gameState.maxAdminPoints += gameState.improvements.filingCabinet.amount * gameState.improvements.filingCabinet.raisesBy;
-    }
-
-    gameState.maxSoldiers = initialGameState.maxSoldiers;
-    if (gameState.improvements.readStrategyBooks) {
-      gameState.maxSoldiers += gameState.improvements.readStrategyBooks.amount * gameState.improvements.readStrategyBooks.raisesBy;
-    }
-    if (gameState.improvements.militaryAcademy) {
-      gameState.maxSoldiers += gameState.improvements.militaryAcademy.amount * 300;
-    }
-    gameState.resources.soldiers.max = gameState.maxSoldiers;
-
-    gameState.maxWeapons = initialGameState.maxWeapons;
-    if (gameState.improvements.extendArmory) {
-      gameState.maxWeapons += gameState.improvements.extendArmory.amount * gameState.improvements.extendArmory.raisesBy;
-    }
-    if (gameState.improvements.militaryAcademy) {
-      gameState.maxWeapons += gameState.improvements.militaryAcademy.amount * 300;
-    }
-    gameState.resources.weapons.max = gameState.maxWeapons;
+    recalculateStorageCapacities();
 
     gameState.hasUnlockedExpeditions = gameState.buildings.armory?.amount >= 5 && gameState.buildings.barracks?.amount >= 5;
 
@@ -4561,7 +4517,7 @@ if (!gameState.achievements) {
 if (!gameState.lastAchievementCheck) {
   gameState.lastAchievementCheck = null;
 }
-  recalculateMaxElectricity();
+  recalculateStorageCapacities();
   updateUI();
 
   if (!gameState.hasSeenWelcome) {
@@ -4645,6 +4601,7 @@ function importSave() {
     const importedState = validateImportedGameState(deserializeSaveData(decoded));
     gameState = importedState;
     restoreSavedEffects();
+    recalculateStorageCapacities();
     saveGame();
     updateUI();
     importInput.value = '';
@@ -4976,26 +4933,47 @@ document.getElementById('backgroundStoryButton').addEventListener('click', () =>
   showNotification(backgroundStory, 'large');
 });
 
-function recalculateMaxElectricity() {
-  const batteries = ["upgradeBatteries", "largeBatteries", "extraLargeBatteries", "ultraLargeBatteries"];
-  let maxBatteryCapacity = 0;
-
-  // Korrekte Syntax: for...of statt forEach
-  for (const battery of batteries) {
-    // Falls ein Upgrade noch nicht existiert (undefined), überspringen
-    if (!gameState.improvements[battery]) continue;
-
-    let raiseBy = gameState.improvements[battery].raisesBy;
-    let amount = gameState.improvements[battery].amount;
-    
-    // Logik-Fehler korrigiert: Du musst (Wert * Anzahl) ADDIEREN
-    maxBatteryCapacity += raiseBy * amount;
+// Rebuild every storage capacity from initial values and purchased upgrades.
+// This is idempotent: calling it twice never doubles an upgrade.
+function recalculateStorageCapacities() {
+  const maxima = {};
+  for (const [id, resource] of Object.entries(initialGameState.resources)) {
+    if (typeof resource.max === 'number') maxima[id] = resource.max;
   }
-
-  // Dem Ressourcen-Objekt zuweisen (laut deiner JSON-Struktur)
-  gameState.maxElectricity = maxBatteryCapacity;
+  maxima.soldiers = initialGameState.maxSoldiers;
+  maxima.weapons = initialGameState.maxWeapons;
+  maxima.electricity = initialGameState.maxElectricity;
+  maxima.researchPoints = initialGameState.maxResearchPoints;
+  maxima.adminPoints = initialGameState.maxAdminPoints;
+  for (const [id, definition] of Object.entries(initialGameState.improvements)) {
+    const amount = gameState.improvements?.[id]?.amount ?? 0;
+    if (!Number.isSafeInteger(amount) || amount < 0) continue;
+    const target = definition.raises === 'maxSoldiers' ? 'soldiers' :
+                   definition.raises === 'maxWeapons' ? 'weapons' : definition.raises;
+    if (Object.hasOwn(maxima, target) && Number.isFinite(definition.raisesBy)) {
+      maxima[target] += amount * definition.raisesBy;
+    }
+    for (const [resourceId, increment] of Object.entries(definition.raisesMultiple || {})) {
+      if (Object.hasOwn(maxima, resourceId)) maxima[resourceId] += amount * increment;
+    }
+  }
+  for (const [id, max] of Object.entries(maxima)) {
+    if (!gameState.resources[id]) gameState.resources[id] = {...initialGameState.resources[id]};
+    gameState.resources[id].max = max;
+  }
+  for (const [id, field, maxField] of [
+    ['electricity', 'electricity', 'maxElectricity'],
+    ['researchPoints', 'researchPoints', 'maxResearchPoints'],
+    ['adminPoints', 'adminPoints', 'maxAdminPoints'],
+    ['soldiers', 'soldiers', 'maxSoldiers'],
+    ['weapons', 'weapons', 'maxWeapons']
+  ]) {
+    gameState[maxField] = maxima[id];
+    const value = gameState[field] ?? gameState.resources[id].amount ?? 0;
+    gameState[field] = Math.min(maxima[id], Math.max(0, value));
+    gameState.resources[id].amount = gameState[field];
+  }
 }
-
 
 // Load saved game
 loadGame();
