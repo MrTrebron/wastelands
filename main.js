@@ -1,4 +1,4 @@
-const version = '1.15';
+const version = '1.16';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1707,6 +1707,19 @@ function calculateElectricityProduction(state, daytime) {
   return { ...rates, renewable, totalPotential: renewable + rates.generator };
 }
 
+// B-005: Gross electricity demand per second, independent of elapsed time.
+function calculateElectricityConsumption(state) {
+  let demand = 0;
+  for (const building of Object.values(state.buildings || {})) {
+    demand += Math.max(0, Number(building.amount) || 0) * Math.max(0, Number(building.consumes?.electricity) || 0);
+  }
+  for (const improvement of Object.values(state.improvements || {})) {
+    demand += Math.max(0, Number(improvement.amount) || 0) * Math.max(0, Number(improvement.consumes?.electricity) || 0);
+  }
+  demand += Math.max(0, Number(state.buildings?.trailer?.amount) || 0) * 0.2;
+  return demand;
+}
+
 function tick() {
   const now = Date.now();
   
@@ -1826,34 +1839,6 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     }
   }
 
-  const productionRates = calculateProductionRates(gameState);
-  for (const [resourceId, rate] of Object.entries(productionRates)) {
-    if (resourceId === 'adminPoints' || resourceId === 'soldiers') {
-      const target = gameState.resources?.[resourceId];
-      if (target) {
-        target.amount = Math.min(target.max ?? Infinity, (target.amount || 0) + rate * timeDiff);
-        target.perSecond = (target.perSecond || 0) + rate;
-      } else if (gameState[resourceId] && typeof gameState[resourceId] === 'object') {
-        const target = gameState[resourceId];
-        target.amount = Math.min(target.max ?? Infinity, (target.amount || 0) + rate * timeDiff);
-      }
-      continue;
-    }
-    netChanges[resourceId] += rate * timeDiff;
-    gameState.resources[resourceId].perSecond += rate;
-  }
-
-  Object.values(gameState.buildings).forEach(building => {
-    Object.entries(building.consumes || {}).forEach(([resourceId, amount]) => {
-      if (resourceId === 'electricity') return;
-      if (building.id === 'generator') return;
-      const modifiedAmount = amount * consumptionModifier;
-      const consumption = modifiedAmount * building.amount * timeDiff;
-      netChanges[resourceId] -= consumption;
-      gameState.resources[resourceId].perSecond -= modifiedAmount * building.amount;
-    });
-  });
-
   if (gameState.hasUnlockedElectricity) {
     const generators = gameState.buildings.generator.amount;
     const solarPanels = gameState.buildings.solarpanel.amount;
@@ -1863,26 +1848,7 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     const trailers = gameState.buildings.trailer.amount;
 
     let electricityGenerated = 0;
-    let totalElectricityConsumed = 0;
-
-    Object.values(gameState.buildings).forEach(building => {
-      if (building.consumes && building.consumes.electricity) {
-        const consumption = building.consumes.electricity * building.amount * timeDiff;
-        totalElectricityConsumed += consumption;
-      }
-    });
-
-    Object.values(gameState.improvements).forEach(improvement => {
-      if (improvement.consumes && improvement.consumes.electricity) {
-        const consumption = improvement.consumes.electricity * improvement.amount * timeDiff;
-        totalElectricityConsumed += consumption;
-      }
-    });
-
-    if (trailers > 0) {
-      const trailerConsumption = 0.2 * trailers * timeDiff;
-      totalElectricityConsumed += trailerConsumption;
-    }
+    const totalElectricityConsumed = calculateElectricityConsumption(gameState) * timeDiff;
 
     const electricityRates = calculateElectricityProduction(gameState, isDaytime());
     let renewableProductionPerSecond = electricityRates.renewable;
@@ -1982,12 +1948,14 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     }
 
     gameState.electricity += electricityGenerated;
-    gameState.electricity -= totalElectricityConsumed;
+    // Powered-down consumers do not draw electricity while waiting for recovery.
+    const activeElectricityConsumption = gameState.electricityConsumersDisabled ? 0 : totalElectricityConsumed;
+    gameState.electricity -= activeElectricityConsumption;
     gameState.electricity = Math.min(gameState.maxElectricity, Math.max(0, gameState.electricity));
 
     gameState.resources.electricity.amount = gameState.electricity;
     gameState.resources.electricity.max = gameState.maxElectricity;
-    gameState.resources.electricity.perSecond = (electricityGenerated - totalElectricityConsumed) / timeDiff;
+    gameState.resources.electricity.perSecond = (electricityGenerated - activeElectricityConsumption) / timeDiff;
 
     const hasElectricityConsumers = Object.values(gameState.buildings).some(
       building => building.consumes && building.consumes.electricity && building.amount > 0
@@ -2001,7 +1969,7 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
         showNotification(message, 'normal');
         logEvent(message);
         saveGame();
-      } else if (gameState.electricity > 0 && gameState.electricityConsumersDisabled) {
+      } else if (gameState.electricity >= totalElectricityConsumed && gameState.electricity > 0 && gameState.electricityConsumersDisabled) {
         gameState.electricityConsumersDisabled = false;
         const message = "Electricity restored! All electricity-dependent buildings have resumed production.";
         showNotification(message, 'normal');
@@ -2010,6 +1978,35 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
       }
     }
   }
+
+  const productionRates = calculateProductionRates(gameState);
+  for (const [resourceId, rate] of Object.entries(productionRates)) {
+    if (resourceId === 'adminPoints' || resourceId === 'soldiers') {
+      const target = gameState.resources?.[resourceId];
+      if (target) {
+        target.amount = Math.min(target.max ?? Infinity, (target.amount || 0) + rate * timeDiff);
+        target.perSecond = (target.perSecond || 0) + rate;
+      } else if (gameState[resourceId] && typeof gameState[resourceId] === 'object') {
+        const target = gameState[resourceId];
+        target.amount = Math.min(target.max ?? Infinity, (target.amount || 0) + rate * timeDiff);
+      }
+      continue;
+    }
+    netChanges[resourceId] += rate * timeDiff;
+    gameState.resources[resourceId].perSecond += rate;
+  }
+
+  Object.values(gameState.buildings).forEach(building => {
+    Object.entries(building.consumes || {}).forEach(([resourceId, amount]) => {
+      if (resourceId === 'electricity') return;
+      if (building.id === 'generator') return;
+      if (building.consumes?.electricity && gameState.electricityConsumersDisabled) return;
+      const modifiedAmount = amount * consumptionModifier;
+      const consumption = modifiedAmount * building.amount * timeDiff;
+      netChanges[resourceId] -= consumption;
+      gameState.resources[resourceId].perSecond -= modifiedAmount * building.amount;
+    });
+  });
 
   if (gameState.hasUnlockedCivilization) {
     const schools = gameState.buildings.school.amount;
