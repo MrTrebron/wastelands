@@ -1,4 +1,4 @@
-const version = 1.0
+const version = 1.1
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
 const TICK_RATE = 1000; // 1 second
@@ -2005,19 +2005,15 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     if (hasElectricityConsumers) {
       if (gameState.electricity <= 0 && !gameState.electricityConsumersDisabled) {
         gameState.electricityConsumersDisabled = true;
-        showNotification(
-          "Electricity has run out! All electricity-dependent buildings (e.g., Lumberjack Camps, Tinkerer's Huts, Gatherer Guilds, Desalination Plants) have stopped producing resources.",
-          'normal'
-        );
-		logEvent(message);
+        const message = "Electricity has run out! All electricity-dependent buildings (e.g., Lumberjack Camps, Tinkerer's Huts, Gatherer Guilds, Desalination Plants) have stopped producing resources.";
+        showNotification(message, 'normal');
+        logEvent(message);
         saveGame();
       } else if (gameState.electricity > 0 && gameState.electricityConsumersDisabled) {
         gameState.electricityConsumersDisabled = false;
-        showNotification(
-          "Electricity restored! All electricity-dependent buildings have resumed production.",
-          'normal'
-        );
-		logEvent(message);
+        const message = "Electricity restored! All electricity-dependent buildings have resumed production.";
+        showNotification(message, 'normal');
+        logEvent(message);
         saveGame();
       }
     }
