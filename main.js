@@ -1,4 +1,4 @@
-const version = '1.24';
+const version = '1.25';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -665,6 +665,8 @@ const initialGameState = {
   activeGenerators: 0,
   lastGeneratorStateChange: Date.now(),
   electricityConsumersDisabled: false,
+  foodShortageActive: false,
+  waterShortageActive: false,
   hasUnlockedCivilization: false,
   researchPoints: 0,
   maxResearchPoints: 100,
@@ -1641,6 +1643,23 @@ function hideNotification(type = 'normal') {
 // Game logic
 // B-002: Pure resource production rates (units per second).
 // Electricity and special currencies remain in their dedicated systems until B-003/B-004.
+function getSurvivalShortageModifiers(state) {
+  const foodShortage = Boolean(state?.foodShortageActive);
+  const waterShortage = Boolean(state?.waterShortageActive);
+  return {
+    foodShortage,
+    waterShortage,
+    // Milde Drosselung: 25 % weniger Produktion bei Mangel
+    foodProductionMultiplier: foodShortage ? 0.75 : 1.0,
+    waterProductionMultiplier: waterShortage ? 0.75 : 1.0,
+    generalProductionMultiplier: (foodShortage && waterShortage)
+      ? 0.75
+      : (foodShortage || waterShortage)
+        ? 0.85
+        : 1.0
+  };
+}
+
 function calculateProductionRates(state) {
   const rates = {};
   const modifiers = {};
@@ -1665,6 +1684,14 @@ function calculateProductionRates(state) {
         }
       }
       rate *= modifiers[`${resourceId}ProductionModifier`] ?? 1;
+      const shortage = getSurvivalShortageModifiers(state);
+      if (resourceId === 'food') {
+        rate *= shortage.foodProductionMultiplier;
+      } else if (resourceId === 'water') {
+        rate *= shortage.waterProductionMultiplier;
+      } else {
+        rate *= shortage.generalProductionMultiplier;
+      }
       const event = state.activeEvent?.effect;
       if (event?.type === 'productionModifier' && event.resourceId === resourceId) {
         rate *= event.modifier;
@@ -2172,6 +2199,32 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     resource.perSecond = timeDiff > 0 ? (resource.amount - currentAmount) / timeDiff : 0;
   });
 
+  const hadFoodShortage = Boolean(gameState.foodShortageActive);
+  const hadWaterShortage = Boolean(gameState.waterShortageActive);
+  const isFoodShortage = (gameState.resources.food?.amount ?? 0) <= 0 && (Number(netChanges.food) || 0) < 0;
+  const isWaterShortage = (gameState.resources.water?.amount ?? 0) <= 0 && (Number(netChanges.water) || 0) < 0;
+
+  gameState.foodShortageActive = isFoodShortage;
+  gameState.waterShortageActive = isWaterShortage;
+
+  if (isFoodShortage && !hadFoodShortage) {
+    const msg = "Food has run out! Production is mildly throttled due to hunger.";
+    showNotification(msg, 'normal');
+    logEvent(msg);
+  } else if (!isFoodShortage && hadFoodShortage) {
+    const msg = "Food supplies recovered! Hunger throttling lifted.";
+    logEvent(msg);
+  }
+
+  if (isWaterShortage && !hadWaterShortage) {
+    const msg = "Water has run out! Production is mildly throttled due to dehydration.";
+    showNotification(msg, 'normal');
+    logEvent(msg);
+  } else if (!isWaterShortage && hadWaterShortage) {
+    const msg = "Water supplies recovered! Dehydration throttling lifted.";
+    logEvent(msg);
+  }
+
   gameState.lastTick = now;
   updateUI();
 }
@@ -2439,11 +2492,16 @@ function createResourceBudgetItem(resourceId, resource) {
   const netRate = Number.isFinite(resource.perSecond) ? resource.perSecond : 0;
   // Detailed producer/consumer rows are informational; net is authoritative.
   const netClass = netRate > 0 ? 'net-positive' : netRate < 0 ? 'net-negative' : 'net-neutral';
+  const shortageNotes = [];
+  if (gameState.foodShortageActive) shortageNotes.push('Food Shortage (mild throttle)');
+  if (gameState.waterShortageActive) shortageNotes.push('Water Shortage (mild throttle)');
+  const shortageLabel = shortageNotes.length > 0 ? `<p class="not-affordable">Active: ${shortageNotes.join(', ')}</p>` : '';
 
   return `
     <div class="resource-budget-item">
       <h3>${resource.name}</h3>
       <p>Net: <span class="${netClass}">${netRate.toFixed(2)}/s</span></p>
+      ${shortageLabel}
       ${producers ? '<p>Produced:</p><ul>' + producers + '</ul>' : ''}
       ${consumerItems.length > 0 ? '<p>Consumed:</p><ul>' + consumerItems.join('') + '</ul>' : ''}
     </div>
@@ -3953,6 +4011,20 @@ function updateUI() {
   let buffsDebuffsHTML = gameState.buffsDebuffs && gameState.buffsDebuffs.length > 0
     ? gameState.buffsDebuffs.map(createBuffDebuffCard).join('')
     : '';
+  if (gameState.foodShortageActive) {
+    buffsDebuffsHTML += createBuffDebuffCard({
+      name: 'Food Shortage',
+      type: 'debuff',
+      effect: gameState.waterShortageActive ? 'General production -25% (mild throttle)' : 'Food -25%, other production -15%'
+    });
+  }
+  if (gameState.waterShortageActive) {
+    buffsDebuffsHTML += createBuffDebuffCard({
+      name: 'Water Shortage',
+      type: 'debuff',
+      effect: gameState.foodShortageActive ? 'General production -25% (mild throttle)' : 'Water -25%, other production -15%'
+    });
+  }
   if (gameState.activeEvent) {
     buffsDebuffsHTML += createEventCard(gameState.activeEvent);
   }
@@ -4424,6 +4496,8 @@ Object.keys(gameState.buildings).forEach(buildingId => {
     if (gameState.lastGeneratorStateChange === undefined) {
       gameState.lastGeneratorStateChange = Date.now();
     }
+    if (gameState.foodShortageActive === undefined) gameState.foodShortageActive = false;
+    if (gameState.waterShortageActive === undefined) gameState.waterShortageActive = false;
     if (gameState.electricityConsumersDisabled === undefined) {
       gameState.electricityConsumersDisabled = gameState.lumberjackCampsDisabled || false;
     }
