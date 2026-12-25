@@ -1,4 +1,4 @@
-const version = '1.23';
+const version = '1.24';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
