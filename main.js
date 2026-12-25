@@ -1,4 +1,4 @@
-const version = '1.25';
+const version = '1.26';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -1250,7 +1250,7 @@ const ACHIEVEMENTS = {
   },
   youLoveRedTape: {
     name: "You LOVE red tape!",
-    condition: () => gameState.buildings.cityCouncil.amount >= 15, // Use a function for flexibility
+    condition: () => gameState.soldiers >= 7500, // Use a function for flexibility
     maxUnlock: 1,
     reward: null, // No reward
     tier: 2, // Tier 2 (**) - valid tiers are 1, 2, or 3
@@ -1324,7 +1324,7 @@ const ACHIEVEMENTS = {
     name: "Break the Silence",
     condition: () => gameState.musicEnabled === true,
     maxUnlock: 1,
-    reward: { type: "resource", resourceId: "wood", amount: 400 },
+    reward: { type: "resource", resourceId: "food", amount: 400 },
     tier: 1,
     description: "Broke the silence (turned music on). Grants 400 food."
   },
@@ -1502,7 +1502,7 @@ const ACHIEVEMENTS = {
     maxUnlock: 1,
     reward: { type: "resource", resourceId: "electronics", amount: 145000 },
     tier: 3,
-    description: "Has purchased improvement Defense Turrets and Electric Fence at least 50 times each. 'Grants 145000 electronics."
+    description: "Has purchased improvement Defense Turrets and Electric Fence at least 50 times each. Grants 145000 electronics."
   },
   superTechnical: {
     name: "It is quite technical!",
@@ -1510,7 +1510,7 @@ const ACHIEVEMENTS = {
     maxUnlock: 1,
     reward: { type: "resource", resourceId: "scrap", amount: 245000 },
     tier: 3,
-    description: "Has built Technician Hub at least 200 times. 'Grants 245000 scrap."
+    description: "Has built Technician Hub at least 200 times. Grants 245000 scrap."
   },
 };
 
