@@ -1,4 +1,4 @@
-const version = '1.22';
+const version = '1.23';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -662,6 +662,7 @@ const initialGameState = {
   nextEventCheck: Date.now(),
   hasUnlockedTimedEvents: false,
   generatorsDisabled: false,
+  activeGenerators: 0,
   lastGeneratorStateChange: Date.now(),
   electricityConsumersDisabled: false,
   hasUnlockedCivilization: false,
@@ -1756,6 +1757,82 @@ function calculateDefensePower(state) {
   return Math.max(0, baseDefense + improvementDefense);
 }
 
+const GENERATOR_WOOD_PER_SEC = 0.5;
+const GENERATOR_TOGGLE_DELAY_SEC = 5;
+const GENERATOR_WOOD_HORIZON_SEC = 5;
+const BATTERY_CHARGE_WINDOW_SEC = 30; // Wie schnell freier Batterieraum nachgeladen werden soll
+
+function getGeneratorProductionRate(state, electricityRates) {
+  const generators = Math.max(0, Number(state.buildings?.generator?.amount) || 0);
+  if (generators <= 0) return 0;
+  return (Number(electricityRates?.generator) || 0) / generators;
+}
+
+function getWoodProductionRate(state, woodProductionModifier) {
+  let woodProductionRate = 0;
+  for (const building of Object.values(state.buildings || {})) {
+    if (!building?.provides?.wood || !building.amount) continue;
+    let modifiedAmount = building.provides.wood;
+    for (const effect of state.researchEffects || []) {
+      if (
+        effect.type === 'increaseProduction' &&
+        effect.buildingId === building.id &&
+        effect.resourceId === 'wood'
+      ) {
+        modifiedAmount *= effect.multiplier;
+      }
+    }
+    modifiedAmount *= woodProductionModifier;
+    if (building.consumes?.electricity && state.electricityConsumersDisabled) {
+      modifiedAmount = 0;
+    }
+    woodProductionRate += modifiedAmount * building.amount;
+  }
+  return woodProductionRate;
+}
+
+function calculateTargetActiveGenerators(state, {
+  consumptionPerSecond,
+  renewablePerSecond,
+  generatorProductionRate,
+  consumptionModifier,
+  woodProductionModifier
+}) {
+  const ownedGenerators = Math.max(0, Number(state.buildings?.generator?.amount) || 0);
+  if (ownedGenerators <= 0 || generatorProductionRate <= 0) return 0;
+
+  const woodPerGenPerSec = GENERATOR_WOOD_PER_SEC * consumptionModifier;
+  const currentWood = Math.max(0, Number(state.resources?.wood?.amount) || 0);
+  const woodProductionRate = getWoodProductionRate(state, woodProductionModifier);
+  const woodAvailableOverHorizon = currentWood + woodProductionRate * GENERATOR_WOOD_HORIZON_SEC;
+
+  // Maximale Generatoren, die durch Holz über den Zeithorizont tragfähig sind
+  const maxSustainableGenerators = woodPerGenPerSec > 0
+    ? Math.min(
+        ownedGenerators,
+        Math.floor(woodAvailableOverHorizon / (woodPerGenPerSec * GENERATOR_WOOD_HORIZON_SEC))
+      )
+    : ownedGenerators;
+
+  if (maxSustainableGenerators <= 0) return 0;
+
+  // Benötigter Strom: Defizit + Ladebedarf für Batterien bis 100 %
+  const deficitPerSecond = Math.max(0, consumptionPerSecond - renewablePerSecond);
+  const maxElectricity = Math.max(0, Number(state.maxElectricity) || 0);
+  const currentElectricity = Math.max(0, Number(state.electricity) || 0);
+  const freeBatteryCapacity = Math.max(0, maxElectricity - currentElectricity);
+
+  const batteryChargePerSecond = freeBatteryCapacity > 0
+    ? freeBatteryCapacity / BATTERY_CHARGE_WINDOW_SEC
+    : 0;
+
+  const desiredPowerPerSecond = deficitPerSecond + batteryChargePerSecond;
+  if (desiredPowerPerSecond <= 0) return 0;
+
+  const neededGenerators = Math.ceil(desiredPowerPerSecond / generatorProductionRate);
+  return Math.min(ownedGenerators, maxSustainableGenerators, neededGenerators);
+}
+
 function tick() {
   const now = Date.now();
   
@@ -1890,102 +1967,71 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
     let renewableProductionPerSecond = electricityRates.renewable;
     electricityGenerated += renewableProductionPerSecond * timeDiff;
 
-    if (generators > 0) {
-      const generatorProductionRate = generators > 0 ? electricityRates.generator / generators : 0;
+    const activeElectricityConsumption = gameState.electricityConsumersDisabled ? 0 : totalElectricityConsumed;
+    const totalConsumptionPerSecond = timeDiff > 0 ? activeElectricityConsumption / timeDiff : 0;
 
-      const woodConsumptionRate = generators * 0.5 * consumptionModifier;
-      const currentWood = gameState.resources.wood.amount;
-      const woodRequiredThisTick = woodConsumptionRate * timeDiff;
+    if (generators > 0 && timeDiff > 0) {
+      const generatorProductionRate = getGeneratorProductionRate(gameState, electricityRates);
+      const woodPerGenPerSec = GENERATOR_WOOD_PER_SEC * consumptionModifier;
 
-      let woodProductionRate = 0;
-      Object.values(gameState.buildings).forEach(building => {
-        if (building.provides && building.provides.wood) {
-          let modifiedAmount = building.provides.wood;
-          const productionEffects = gameState.researchEffects.filter(
-            effect => effect.type === 'increaseProduction' && effect.buildingId === building.id && effect.resourceId === 'wood'
-          );
-          productionEffects.forEach(effect => {
-            modifiedAmount *= effect.multiplier;
-          });
-          modifiedAmount *= woodProductionModifier;
-          if (building.consumes && building.consumes.electricity && gameState.electricityConsumersDisabled) {
-            modifiedAmount = 0;
-          }
-          woodProductionRate += modifiedAmount * building.amount;
-        }
+      const targetGenerators = calculateTargetActiveGenerators(gameState, {
+        consumptionPerSecond: totalConsumptionPerSecond,
+        renewablePerSecond: renewableProductionPerSecond,
+        generatorProductionRate,
+        consumptionModifier,
+        woodProductionModifier
       });
 
-      const timeHorizon = 5;
-      const woodAvailableOverTime = currentWood + (woodProductionRate * timeHorizon);
-      const woodRequiredOverTime = woodConsumptionRate * timeHorizon;
-      const canSustain = woodAvailableOverTime >= woodRequiredOverTime;
+      const currentActive = Math.min(
+        generators,
+        Math.max(0, Number(gameState.activeGenerators) || 0)
+      );
+      const timeSinceLastChange = (now - (gameState.lastGeneratorStateChange || 0)) / 1000;
 
-      const timeSinceLastChange = (now - gameState.lastGeneratorStateChange) / 1000;
-      const minToggleDelay = 5;
-
-      const totalConsumptionPerSecond = totalElectricityConsumed / timeDiff;
-      const renewableSufficient = renewableProductionPerSecond >= totalConsumptionPerSecond;
-      const batteryPower = totalConsumptionPerSecond *6;
-      const batterySufficent = renewableProductionPerSecond + (gameState.electricity - batteryPower) >= totalConsumptionPerSecond;
-      //console.log("renewableProductionPerSecond: " + renewableProductionPerSecond);
-      //console.log("totalConsumptionPerSecond:" + totalConsumptionPerSecond);
-      //console.log("gameState.electricity: " + gameState.electricity);
-      //console.log("batteryPower: " + batteryPower);
-      //console.log("batterySufficent: " + batterySufficent);
-      //console.log("renewableSufficient: " + renewableSufficient);
-      //console.log("canSustain: " +canSustain);
-      //console.log("gameState.generatorsDisabled: " + gameState.generatorsDisabled);
-      //console.log("gameState.lastGeneratorStateChange: " + gameState.lastGeneratorStateChange);
-
-      if (timeSinceLastChange >= minToggleDelay) {
-  //if ((renewableSufficient || batterySufficent || !canSustain) && !gameState.generatorsDisabled) {
-    if ((batterySufficent || !canSustain) && !gameState.generatorsDisabled) {
-    gameState.generatorsDisabled = true;
-    gameState.lastGeneratorStateChange = now;
-    let message;
-    if (!canSustain) {
-      message = "Not enough wood! Makeshift Generators have stopped producing electricity.";
-      showNotification(message, 'normal');
-    } else {
-      message = "Your renewable energy sources create enough electricity for the community's needs. The Makeshift Generators have been turned off to conserve wood.";
-    }
-    //showNotification(message, 'normal');
-    logEvent(message);
-    saveGame();
-  //} else if (!renewableSufficient && !batterySufficent && canSustain && gameState.generatorsDisabled) {
-  } else if (!batterySufficent && canSustain && gameState.generatorsDisabled) {
-    gameState.generatorsDisabled = false;
-    gameState.lastGeneratorStateChange = now;
-    const message = "Your renewable energy sources do not create sufficient electricity to satisfy your ever growing community's needs. The Makeshift Generators have been turned on again to create sufficient electricity.";
-    //showNotification(message, 'normal');
-    logEvent(message);
-    saveGame();
-  } else {
-    //console.log("else");
-    //    gameState.generatorsDisabled = false;
-    //gameState.lastGeneratorStateChange = now;
-    //const message = "Your renewable energy sources do not create sufficient electricity to satisfy your ever growing community's needs. The Makeshift Generators have been turned on again to create sufficient electricity.";
-    //howNotification(message, 'normal');
-    //logEvent(message);
-    //saveGame();
-  }
-}
-
-      if (!gameState.generatorsDisabled && gameState.resources.wood.amount >= woodRequiredThisTick && !renewableSufficient) {
-        electricityGenerated += generators * generatorProductionRate * timeDiff;
-        netChanges.wood -= woodRequiredThisTick;
-        gameState.resources.wood.perSecond -= woodConsumptionRate;
-      } else if (!gameState.generatorsDisabled && gameState.resources.wood.amount < woodRequiredThisTick) {
-        gameState.generatorsDisabled = true;
-        gameState.lastGeneratorStateChange = now;
-        showNotification("Not enough wood! Makeshift Generators have stopped producing electricity.", 'normal');
-        saveGame();
+      let nextActive = currentActive;
+      if (targetGenerators === 0 && gameState.resources.wood.amount < woodPerGenPerSec * timeDiff) {
+        nextActive = 0;
+      } else if (targetGenerators !== currentActive && timeSinceLastChange >= GENERATOR_TOGGLE_DELAY_SEC) {
+        nextActive = targetGenerators;
+      } else if (targetGenerators === 0 && gameState.resources.wood.amount <= 0) {
+        nextActive = 0;
       }
+
+      const maxAffordableThisTick = woodPerGenPerSec > 0
+        ? Math.min(nextActive, Math.floor(gameState.resources.wood.amount / (woodPerGenPerSec * timeDiff)))
+        : nextActive;
+
+      if (maxAffordableThisTick !== currentActive) {
+        gameState.activeGenerators = maxAffordableThisTick;
+        gameState.lastGeneratorStateChange = now;
+        gameState.generatorsDisabled = maxAffordableThisTick === 0;
+
+        if (maxAffordableThisTick === 0 && generators > 0 && gameState.resources.wood.amount < woodPerGenPerSec * timeDiff) {
+          const message = "Not enough wood! Makeshift Generators have stopped producing electricity.";
+          showNotification(message, 'normal');
+          logEvent(message);
+        } else if (maxAffordableThisTick === 0) {
+          logEvent("Renewable energy and full batteries are sufficient. Makeshift Generators turned off to conserve wood.");
+        } else {
+          logEvent(`Makeshift Generators adjusted to ${maxAffordableThisTick}/${generators} active.`);
+        }
+        saveGame();
+      } else {
+        gameState.generatorsDisabled = gameState.activeGenerators === 0;
+      }
+
+      if (gameState.activeGenerators > 0) {
+        const woodRequiredThisTick = gameState.activeGenerators * woodPerGenPerSec * timeDiff;
+        electricityGenerated += gameState.activeGenerators * generatorProductionRate * timeDiff;
+        netChanges.wood -= woodRequiredThisTick;
+        gameState.resources.wood.perSecond -= gameState.activeGenerators * woodPerGenPerSec;
+      }
+    } else {
+      gameState.activeGenerators = 0;
+      gameState.generatorsDisabled = true;
     }
 
     gameState.electricity += electricityGenerated;
-    // Powered-down consumers do not draw electricity while waiting for recovery.
-    const activeElectricityConsumption = gameState.electricityConsumersDisabled ? 0 : totalElectricityConsumed;
     gameState.electricity -= activeElectricityConsumption;
     gameState.electricity = Math.min(gameState.maxElectricity, Math.max(0, gameState.electricity));
 
@@ -2365,8 +2411,13 @@ function createResourceBudgetItem(resourceId, resource) {
     .filter(building => building.consumes && building.consumes[resourceId] && building.amount > 0)
     .map(building => {
       // Skip generator consumption if disabled and the resource is wood
-      if (building.id === 'generator' && resourceId === 'wood' && gameState.generatorsDisabled) {
-        return `<li>${building.name}: (-${building.consumes[resourceId].toFixed(2)}/s, ${building.amount} owned, total -0/s) (Disabled: Renewable Energy Sufficient or No Wood)</li>`;
+      if (building.id === 'generator' && resourceId === 'wood') {
+        const activeCount = Math.min(building.amount, Math.max(0, Number(gameState.activeGenerators ?? (gameState.generatorsDisabled ? 0 : building.amount)) || 0));
+        const modifiedAmount = building.consumes[resourceId] * consumptionModifier;
+        const total = modifiedAmount * activeCount;
+        totalConsumption += total;
+        const status = activeCount === 0 ? ' (Disabled: Renewable Energy Sufficient or No Wood)' : ` (${activeCount}/${building.amount} active)`;
+        return `<li>${building.name}: (-${modifiedAmount.toFixed(2)}/s, ${building.amount} owned, total -${total.toFixed(2)}/s)${status}</li>`;
       }
       const modifiedAmount = building.consumes[resourceId] * consumptionModifier;
       const total = modifiedAmount * building.amount;
@@ -2419,7 +2470,8 @@ function createElectricityBudgetItem() {
     generatorProductionRate *= effect.multiplier;
   });
 
-  let generatorProduction = gameState.generatorsDisabled ? 0 : generators * generatorProductionRate;
+  const activeGenerators = Math.min(generators, Math.max(0, Number(gameState.activeGenerators ?? (gameState.generatorsDisabled ? 0 : generators)) || 0));
+  let generatorProduction = activeGenerators * generatorProductionRate;
 
   let solarProduction = 0;
   let solarStatus = '';
@@ -2496,7 +2548,7 @@ function createElectricityBudgetItem() {
 
   const producers = [];
   if (generators > 0) {
-    producers.push(`<li>Makeshift Generators: (+${gameState.generatorsDisabled ? 0 : generatorProductionRate.toFixed(2)}/s, ${generators} owned, total +${generatorProduction.toFixed(2)}/s)${gameState.generatorsDisabled ? ' (Disabled: No Wood or Renewable Sufficient)' : ''}</li>`);
+    producers.push(`<li>Makeshift Generators: (+${activeGenerators > 0 ? generatorProductionRate.toFixed(2) : 0}/s, ${activeGenerators}/${generators} active, total +${generatorProduction.toFixed(2)}/s)${activeGenerators === 0 ? ' (Disabled: No Wood or Renewable Sufficient)' : ''}</li>`);
   }
   if (solarPanels > 0) {
     producers.push(`<li>Solar Panels: (+${(solarProduction / solarPanels || 0).toFixed(2)}/s, ${solarPanels} owned, total +${solarProduction.toFixed(2)}/s)${solarStatus}</li>`);
@@ -4365,6 +4417,9 @@ Object.keys(gameState.buildings).forEach(buildingId => {
     }
     if (gameState.generatorsDisabled === undefined) {
       gameState.generatorsDisabled = false;
+    }
+    if (gameState.activeGenerators === undefined) {
+      gameState.activeGenerators = gameState.generatorsDisabled ? 0 : (gameState.buildings?.generator?.amount || 0);
     }
     if (gameState.lastGeneratorStateChange === undefined) {
       gameState.lastGeneratorStateChange = Date.now();
