@@ -1,4 +1,4 @@
-const version = '1.21';
+const version = '1.22';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -689,7 +689,14 @@ const initialGameState = {
   lastAchievementCheck: null,
 };
 
-let gameState = { ...initialGameState };
+function cloneInitialGameState() {
+  if (typeof structuredClone === 'function') {
+    return structuredClone(initialGameState);
+  }
+  return JSON.parse(JSON.stringify(initialGameState));
+}
+
+let gameState = cloneInitialGameState();
 
 const WEATHER_EFFECTS = {
   temperature: [
@@ -941,7 +948,7 @@ const TIMED_EVENTS = {
       resourceId: 'wood',
       amount: 12500 // add 12500 wood
     },
-    displayText: "The Mighty Forest: Scavengers come back from their trip to the orchard with 3500 food!",
+    displayText: "The Mighty Forest: Lumberjacks brought home 12500 wood!",
     minCooldown: 780000, // 13 minutes
     conditions: () => true // Always trigger for this example; can add conditions later
   },
@@ -1200,7 +1207,7 @@ const ACHIEVEMENTS = {
     name: "The Bureaucrat",
     condition: () => gameState.buildings.townhall.amount >= 75,
     maxUnlock: 1,
-    reward: { type: "resource", resourceId: "researchpoints", amount: 1000 },
+    reward: { type: "resource", resourceId: "researchPoints", amount: 1000 },
     tier: 1, // Tier 1 (*)
     description: "Has 75 town halls or more. Grants 1000 research points."
   },
@@ -1209,7 +1216,7 @@ const ACHIEVEMENTS = {
     name: "Master Builder",
     condition: () => gameState.buildings.bigApartmentComplex.amount >= 20,
     maxUnlock: 1, // Can be unlocked up to 1 times
-    reward: { type: "resource", resourceId: "adminpoints", amount: 500 },
+    reward: { type: "resource", resourceId: "adminPoints", amount: 500 },
     tier: 3, // Tier 3 (***)
     description: "Has 10 or more Big Apartment Complexes. Grants 500 administrative points."
   },
@@ -1630,21 +1637,6 @@ function hideNotification(type = 'normal') {
 }
 
 
-function createEventCard(event) {
-  const now = Date.now();
-  const elapsed = now - event.startTime;
-  const remainingTime = Math.max(0, event.duration - elapsed);
-  const minutes = Math.floor(remainingTime / 60000);
-  const seconds = Math.floor((remainingTime % 60000) / 1000);
-  const formattedTime = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-  
-  return `
-    <div class="buff-debuff debuff">
-      <p>${event.displayText} - ${formattedTime} remaining</p>
-    </div>
-  `;
-}
-
 // Game logic
 // B-002: Pure resource production rates (units per second).
 // Electricity and special currencies remain in their dedicated systems until B-003/B-004.
@@ -1745,6 +1737,23 @@ function calculateElectricityConsumption(state) {
   }
   demand += Math.max(0, Number(state.buildings?.trailer?.amount) || 0) * 0.2;
   return demand;
+}
+
+function calculateDefensePower(state) {
+  const soldiers = Number(state.soldiers) || 0;
+  const weapons = Number(state.weapons) || 0;
+  const doubledSoldiers = soldiers * 2;
+  const baseDefense = doubledSoldiers <= weapons
+    ? doubledSoldiers / 10
+    : (doubledSoldiers - weapons) / 10;
+
+  let improvementDefense = 0;
+  for (const improvement of Object.values(state.improvements || {})) {
+    if (improvement?.raises === 'defensePower') {
+      improvementDefense += (Number(improvement.amount) || 0) * (Number(improvement.raisesBy) || 0);
+    }
+  }
+  return Math.max(0, baseDefense + improvementDefense);
 }
 
 function tick() {
@@ -2101,28 +2110,7 @@ if (now - gameState.lastAchievementCheck >= 10000) { // Check every 10 seconds
 //	    console.log(`gameState.resources.soldiers.perSecond: ${gameState.resources.soldiers.perSecond}`);
 
       if (gameState.hasUnlockedDefensePower) {
-  // Base defense from soldiers and weapons
-let baseDefense = 0;
-let doubledSoldiers = gameState.soldiers * 2;
-if (doubledSoldiers <= gameState.weapons) {
-	baseDefense = gameState.soldiers * 2 / 10;
-}
-else {
-	baseDefense = ((gameState.soldiers * 2) - gameState.weapons) / 10;
-}
-
-
-	      
-  // Sum contributions from all defense improvements
-  let improvementDefense = 0;
-  Object.values(gameState.improvements).forEach(improvement => {
-    if (improvement.raises === 'defensePower') {
-      improvementDefense += improvement.amount * improvement.raisesBy;
-    }
-  });
-
-  // Total defense power
-  gameState.resources.defensePower.amount = Math.max(0, baseDefense + improvementDefense);
+  gameState.resources.defensePower.amount = calculateDefensePower(gameState);
   gameState.resources.defensePower.perSecond = 0; // Still static
 }
     }
@@ -2644,7 +2632,7 @@ function createCivilizationBudgetItem() {
   }
   
   if (specialForcesHQ > 0) {
-    soldiersProducers += `${barracks > 0 ? '<br>' : ''}Special Forces HQ: (+${gameState.electricityConsumersDisabled ? 0 : specialForcesProductionRate.toFixed(2)}/s, ${armyQuarters} owned, total +${(armyQuarters * specialForcesProductionRate).toFixed(2)}/s)${gameState.electricityConsumersDisabled ? ' (Disabled: No Electricity)' : ''}`;
+    soldiersProducers += `${barracks > 0 ? '<br>' : ''}Special Forces HQ: (+${gameState.electricityConsumersDisabled ? 0 : specialForcesProductionRate.toFixed(2)}/s, ${specialForcesHQ} owned, total +${(specialForcesHQ * specialForcesProductionRate).toFixed(2)}/s)${gameState.electricityConsumersDisabled ? ' (Disabled: No Electricity)' : ''}`;
   }
 
   let html = `
@@ -4191,28 +4179,14 @@ function checkAchievements() {
       // Apply reward if any
       if (achievement.reward) {
         if (achievement.reward.type === "resource") {
-          const resource = gameState.resources[achievement.reward.resourceId];
+          const { resourceId, amount } = achievement.reward;
+          const resource = gameState.resources[resourceId];
           if (resource) {
-            resource.amount = Math.min(
-              resource.max,
-              resource.amount + achievement.reward.amount
-            );
-          } else if (achievement.reward.resourceId === "soldiers") {
-            gameState.soldiers = Math.min(
-              gameState.maxSoldiers,
-              gameState.soldiers + achievement.reward.amount
-            );
-            gameState.resources.soldiers.amount = gameState.soldiers;
-          } else if (achievement.reward.resourceId === "weapons") {
-            gameState.weapons = Math.min(
-              gameState.maxWeapons,
-              gameState.weapons + achievement.reward.amount
-            );
-            gameState.resources.weapons.amount = gameState.weapons;
-          } else if (achievement.reward.resourceId === "researchpoints") {
-            gameState.researchpoints += achievement.reward.amount;
-          } else if (achievement.reward.resourceId === "adminpoints") {
-            gameState.adminpoints += achievement.reward.amount;
+            const maxCap = Number.isFinite(resource.max) ? resource.max : Infinity;
+            resource.amount = Math.min(maxCap, (Number(resource.amount) || 0) + amount);
+            if (resourceId in gameState && typeof gameState[resourceId] === 'number') {
+              gameState[resourceId] = resource.amount;
+            }
           }
         } else if (achievement.reward.type === "building") {
           const building = gameState.buildings[achievement.reward.buildingId];
@@ -4508,17 +4482,10 @@ Object.keys(gameState.buildings).forEach(buildingId => {
     }
     // Recalculate Defense Power based on all defense improvements
     if (gameState.hasUnlockedDefensePower) {
-      const baseDefense = ((gameState.soldiers * 2) - gameState.weapons) / 10;
-      let improvementDefense = 0;
-      Object.values(gameState.improvements).forEach(improvement => {
-        if (improvement.raises === 'defensePower') {
-          improvementDefense += improvement.amount * improvement.raisesBy;
-        }
-      });
-      gameState.resources.defensePower.amount = Math.max(0, baseDefense + improvementDefense);
+      gameState.resources.defensePower.amount = calculateDefensePower(gameState);
     }
   } else {
-    gameState = { ...initialGameState };
+    gameState = cloneInitialGameState();
     gameState.hasSeenExpeditionUnlockNotification = false;
   }
   
@@ -4721,7 +4688,7 @@ function showAchievements() {
 
 function resetGame() {
   localStorage.removeItem(SAVE_KEY);
-  gameState = { ...initialGameState }; // Fresh reset
+  gameState = cloneInitialGameState(); // Fresh reset
   saveGame();
   updateUI();
   if (debug) {console.log("Game reset to start values.")};
@@ -4903,6 +4870,7 @@ function updateBuffsDebuffs() {
 // Initialize game
 window.gather = gather;
 window.improve = improve;
+window.improveMultiple = improveMultiple;
 window.build = build;
 window.research = research;
 window.sendExpedition = sendExpedition;
@@ -5004,7 +4972,7 @@ loadGame();
 setInterval(tick, TICK_RATE);
 
 // Auto-save every minute
-setInterval(saveGame, 1000);
+setInterval(saveGame, 60000);
 
 // refresh page every 15 minutes
 setInterval(() => location.reload(), 900000);
