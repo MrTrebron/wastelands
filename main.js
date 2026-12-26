@@ -1,4 +1,4 @@
-const version = '1.26';
+const version = '1.27';
 const SAVE_VERSION = 2;
 const debug = false;
 const SAVE_KEY = 'apocalypse_game_save';
@@ -4416,7 +4416,7 @@ function loadGame() {
   const savedGame = localStorage.getItem(SAVE_KEY);
   if (savedGame) {
     gameState = normalizeSavedClock(deserializeSaveData(JSON.parse(savedGame)));
-
+    gameState.isNotificationVisible = false
     // Targeted cleanup of only undefined resources in gameState.resources
     const validResourceIds = Object.keys(initialGameState.resources);
     Object.keys(gameState.resources).forEach(resourceId => {
@@ -4717,6 +4717,7 @@ function importSave() {
   try {
     const decoded = JSON.parse(importInput.value);
     const importedState = validateImportedGameState(deserializeSaveData(decoded));
+    gameState.isNotificationVisible = false
     gameState = normalizeSavedClock(importedState);
     restoreSavedEffects();
     recalculateStorageCapacities();
